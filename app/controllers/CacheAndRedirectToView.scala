@@ -40,10 +40,10 @@ trait CacheAndRedirectToView extends I18nSupport {
   implicit val ec: ExecutionContext
 
   protected def retrieveCacheAndRedirectToView(id: String,
-                                             retrieveAndCache: (String, String) => Future[RequestOutcome[(String,String)]],
-                                             errHandler: (Error, String, String) => Future[Result],
-                                             c: Option[String] = None,
-                                             lang: Option[String] = None)(
+                                               retrieveAndCache: (String, String) => Future[RequestOutcome[(String,String)]],
+                                               errHandler: (Error, String, String) => Future[Result],
+                                               sessionRetried: Option[String] = None,
+                                               lang: Option[String] = None)(
                                               implicit request: Request[_]
                                             ): Future[Result] = {
     val (sessionId, egNewSessionId) = existingOrNewSessionId()
@@ -53,7 +53,7 @@ trait CacheAndRedirectToView extends I18nSupport {
       errorHandler.notFoundTemplateWithProcessCode(None).map(NotFound(_))
     } { _ => retrieveAndCache(id, sessionId).flatMap {
       case Right((url, processCode)) =>
-        val target = controllers.routes.GuidanceController.getPage(processCode, url.drop(1), None, c, lang).url
+        val target = controllers.routes.GuidanceController.getPage(processCode, url.drop(1), None, sessionRetried, lang).url
         logger.warn(s"Redirecting to begin viewing process $id/$processCode at ${target} using sessionId $sessionId, EG_NEW_SESSIONID = $egNewSessionId")
         Future.successful(lang.foldLeft(egNewSessionId.foldLeft(Redirect(target))((redirect, newId) =>
           redirect
