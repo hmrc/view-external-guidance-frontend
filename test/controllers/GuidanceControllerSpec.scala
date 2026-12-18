@@ -335,6 +335,31 @@ class GuidanceControllerSpec extends BaseSpec with ViewFns {
     }
   }
 
+  "Calling a valid URL with the no session c param once a session exists" should {
+
+    "redirect to the same page without the c param" in new QuestionTest {
+      MockGuidanceService
+        .getPageContext(processId, path, previousPageByLink = false, processId)
+        .returns(Future.successful(Right(PageContext(expectedPage, vStanzas, di, sessionId, Some("/"), Text(Nil), processId, processCode, LabelCache()))))
+
+      val result = target.getPage(processId, relativePath, None, Some("1"))(fakeRequest)
+
+      status(result) shouldBe Status.SEE_OTHER
+      redirectLocation(result) shouldBe Some(routes.GuidanceController.getPage(processId, relativePath, None, None, None).url)
+    }
+
+    "keep the lang param when removing the c param" in new QuestionTest {
+      MockGuidanceService
+        .getPageContext(processId, path, previousPageByLink = false, processId)
+        .returns(Future.successful(Right(PageContext(expectedPage, vStanzas, di, sessionId, Some("/"), Text(Nil), processId, processCode, LabelCache()))))
+
+      val result = target.getPage(processId, relativePath, None, Some("1"), Some("cy"))(fakeRequest)
+
+      status(result) shouldBe Status.SEE_OTHER
+      redirectLocation(result) shouldBe Some(routes.GuidanceController.getPage(processId, relativePath, None, None, Some("cy")).url)
+    }
+  }
+
   "Calling a valid URL with a previous page link flag to a Question page ina a process" should {
 
     "return an Ok response" in new QuestionTest {
