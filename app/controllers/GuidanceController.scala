@@ -79,22 +79,24 @@ class GuidanceController @Inject() (
 
   def getPage(processCode: String,
               path: String,
-              p: Option[String] = None,
-              c: Option[String] = None,
+              previousPageLink: Option[String] = None,
+              sessionRetried: Option[String] = None,
               lang: Option[String] = None): Action[AnyContent] = sessionIdAction.async { implicit request =>
 
     //implicit val messages: Messages = messagesApi.preferred(request)
     val sId: Option[String] = hc.sessionId.map(_.value)
     val rId: Option[String] = hc.requestId.map(_.value)
     val uri: String = request.target.uriString
-    logger.warn(s"GP: sessionId: ${sId}, requestId: ${rId}, URI: ${uri}, p: $p, c: $c, lang: $lang")
+    logger.warn(s"GP: sessionId: ${sId}, requestId: ${rId}, URI: ${uri}, previousPageByLink: $previousPageLink, noSessionRetry: $sessionRetried, lang: $lang")
 
     validateUrl(s"$processCode/$path").fold {
       logger.warn(s"Request for PageContext at /$path returned NotFound, returning NotFound")
       errorHandler.notFoundTemplateWithProcessCode(None).map(NotFound(_))
     } { _ =>
-      withExistingSession[PageContext](service.getPageContext(processCode, s"/$path", p.isDefined, _)).flatMap {
-        case Left((err, debugInformation)) => translateGetPageError(err, processCode, path, c, lang, sId, debugInformation)
+      withExistingSession[PageContext](service.getPageContext(processCode, s"/$path", previousPageLink.isDefined, _)).flatMap {
+        case Left((err, debugInformation)) => translateGetPageError(err, processCode, path, sessionRetried, lang, sId, debugInformation)
+        case Right(_) if sessionRetried.isDefined =>
+          Future.successful(Redirect(routes.GuidanceController.getPage(processCode, path, previousPageLink, None, lang)))
         case Right(pageCtx) =>
           logger.info(s"Retrieved page: ${pageCtx.page.urlPath}, start: ${pageCtx.processStartUrl}, answer: ${pageCtx.answer}, backLink: ${pageCtx.backLink}")
           pageCtx.page match {
@@ -102,7 +104,7 @@ class GuidanceController @Inject() (
               case Right(_) =>
                 logger.warn(s"GSP=>V: sessionId: ${sId}, requestId: ${rId}, URI: ${uri}")
                 Future.successful(Ok(standardView(page, pageCtx)))
-              case Left(err) => translateGetPageError(err, processCode, path, c, lang, sId, pageCtx.debugInformation)
+              case Left(err) => translateGetPageError(err, processCode, path, sessionRetried, lang, sId, pageCtx.debugInformation)
             }
             case page: FormPage => pageCtx.dataInput match {
               case Some(input) =>
@@ -118,14 +120,14 @@ class GuidanceController @Inject() (
     }
   }
 
-  def published(processCode: String, c: Option[String] = None, lang: Option[String] = None): Action[AnyContent] = Action.async { implicit request =>
+  def published(processCode: String, noSessionRetry: Option[String] = None, lang: Option[String] = None): Action[AnyContent] = Action.async { implicit request =>
     logger.warn(s"ST: Starting publish journey for $processCode, lang = $lang")
-    retrieveCacheAndRedirectToView(processCode, retrieveAndCacheService.retrieveAndCachePublished, publishedErrorHandler, c, lang)
+    retrieveCacheAndRedirectToView(processCode, retrieveAndCacheService.retrieveAndCachePublished, publishedErrorHandler, noSessionRetry, lang)
   }
   private def translateGetPageError(err: Error,
                                     processCode: String,
                                     path: String,
-                                    c: Option[String],
+                                    noSessionRetry: Option[String],
                                     lang: Option[String],
                                     sessionId: Option[String],
                                     debugInformation: Option[DebugInformation])
@@ -137,14 +139,14 @@ class GuidanceController @Inject() (
       redirectToActiveSessionFallbackRestart(processCode, "TransactionFaultError")
     case AuthenticationError =>
       logger.warn(s"Request for PageContext at /$path returned AuthenticationError, redirecting to process passphrase page")
-      Future.successful(Redirect(routes.GuidanceController.getPage(processCode, SecuredProcess.SecuredProcessStartUrl, None, c)))
+      Future.successful(Redirect(routes.GuidanceController.getPage(processCode, SecuredProcess.SecuredProcessStartUrl, None, noSessionRetry)))
     case SessionNotFoundError =>
       logger.warn(s"Request for page at /$path returned SessionNotFound. Redirect to ${appConfig.baseUrl}/$processCode")
       Future.successful(redirectToGuidanceStart(processCode))
     case NotFoundError =>
       logger.warn(s"Request for PageContext at /$path returned NotFound, returning NotFound")
       errorHandler.notFoundTemplateWithProcessCode(Some(processCode)).map(NotFound(_))
-    case ExpectationFailedError if c.isDefined =>
+    case ExpectationFailedError if noSessionRetry.isDefined =>
       logger.warn(s"ExpectationFailed error on getPage after similar redirect to process start. Log ISE")
       Future.successful(Redirect(s"${appConfig.baseUrl}/$processCode/session-blocked${lang.fold("")(l => s"?lang=$l")}"))
     case ExpectationFailedError =>
